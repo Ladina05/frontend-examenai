@@ -33,7 +33,14 @@ export default function useQuestions(examId) {
     setError(null)
     try {
       var data = await fetchQuestionsByExam(examId)
-      setQuestions(data)
+      setQuestions(
+        [...data].sort(function (a, b) {
+          var aPosition = a.position == null ? Number.MAX_SAFE_INTEGER : Number(a.position)
+          var bPosition = b.position == null ? Number.MAX_SAFE_INTEGER : Number(b.position)
+          if (aPosition !== bPosition) return aPosition - bPosition
+          return Number(a.id) - Number(b.id)
+        }),
+      )
     } catch (err) {
       setError(err.message || MESSAGES.question.loadError)
     } finally {
