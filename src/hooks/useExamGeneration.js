@@ -1,33 +1,17 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { fetchCourses } from '../api/courses'
 import { fetchChaptersByCourse, fetchChapterById } from '../api/chapters'
-import { generateExam, deleteExam } from '../api/exams'
+import {
+  generateExam,
+  deleteExam,
+  fetchExams,
+} from '../api/exams'
 import { useToast } from '../context/ToastContext'
 import { MESSAGES } from '../constants/messages'
 import { combineDuration, splitDuration } from '../utils/duration'
 
 export var ALL_CHAPTERS_VALUE = 'ALL'
-
-var HISTORY_STORAGE_KEY = 'examgenai:generated-exams'
-
-function loadHistoryFromStorage() {
-  try {
-    var raw = localStorage.getItem(HISTORY_STORAGE_KEY)
-    var parsed = raw ? JSON.parse(raw) : []
-    return Array.isArray(parsed) ? parsed : []
-  } catch {
-    return []
-  }
-}
-
-function saveHistoryToStorage(list) {
-  try {
-    localStorage.setItem(HISTORY_STORAGE_KEY, JSON.stringify(list))
-  } catch {
-    // localStorage indisponible (navigation privée, etc.) : on ignore simplement.
-  }
-}
 
 export default function useExamGeneration() {
   var toast = useToast()
@@ -51,12 +35,14 @@ export default function useExamGeneration() {
   var [isLoadingMeta, setIsLoadingMeta] = useState(true)
   var [isLoadingChapters, setIsLoadingChapters] = useState(false)
   var [isLoadingChapter, setIsLoadingChapter] = useState(false)
+  var [isLoadingHistory, setIsLoadingHistory] = useState(false)
   var [isGenerating, setIsGenerating] = useState(false)
   var [generationStep, setGenerationStep] = useState(0)
   var [error, setError] = useState(null)
   var [exam, setExam] = useState(null)
 
-  var [examsHistory, setExamsHistory] = useState(loadHistoryFromStorage)
+  var [examsHistory, setExamsHistory] = useState([])
+  var historyRequestId = useRef(0)
 
   var durationParts = useMemo(function () {
     return splitDuration(durationMinutes)
@@ -141,6 +127,64 @@ export default function useExamGeneration() {
     [chapterId],
   )
 
+  var reloadExamsHistory = useCallback(
+    async function () {
+      var requestId = ++historyRequestId.current
+      setIsLoadingHistory(true)
+      try {
+        var exams = await fetchExams()
+
+        if (requestId !== historyRequestId.current) return
+
+        var uniqueExams = new Map()
+        exams.forEach(function (item) {
+          uniqueExams.set(item.id, item)
+        })
+
+        var next = Array.from(uniqueExams.values())
+          .map(function (item) {
+            return {
+              id: item.id,
+              title: item.title,
+              totalQuestions: item.totalQuestions,
+              durationMinutes: item.durationMinutes,
+              difficultyLevel: item.difficultyLevel,
+              courseId: item.courseId ?? null,
+              chapterId: item.chapterId ?? null,
+              courseTitle: item.courseTitle || '',
+              chapterTitle:
+                item.chapterId === null
+                  ? 'Toutes les chapitres'
+                  : item.chapterTitle || 'Chapitre',
+              generatedAt: item.createdAt || null,
+            }
+          })
+          .sort(function (a, b) {
+            return String(b.generatedAt || '').localeCompare(String(a.generatedAt || ''))
+          })
+
+        setExamsHistory(next)
+      } catch (err) {
+        if (requestId === historyRequestId.current) {
+          setError(err.message)
+          setExamsHistory([])
+        }
+      } finally {
+        if (requestId === historyRequestId.current) {
+          setIsLoadingHistory(false)
+        }
+      }
+    },
+    [],
+  )
+
+  useEffect(
+    function () {
+      reloadExamsHistory()
+    },
+    [reloadExamsHistory],
+  )
+
   useEffect(
     function () {
       if (chapterId !== ALL_CHAPTERS_VALUE) return
@@ -219,36 +263,6 @@ export default function useExamGeneration() {
     })
   }
 
-  function addToHistory(createdExam, isAllChapters) {
-    var courseTitle =
-      courses.find(function (c) {
-        return String(c.id) === String(courseId)
-      })?.title || ''
-    var chapterTitle = isAllChapters ? 'Toutes les chapitres' : chapter ? chapter.title : ''
-
-    var entry = {
-      id: createdExam.id,
-      title: createdExam.title,
-      totalQuestions: createdExam.totalQuestions,
-      durationMinutes: createdExam.durationMinutes,
-      difficultyLevel: createdExam.difficultyLevel,
-      courseId: createdExam.courseId ?? (courseId ? Number(courseId) : null),
-      chapterId: createdExam.chapterId ?? null,
-      courseTitle: courseTitle,
-      chapterTitle: chapterTitle,
-      generatedAt: new Date().toISOString(),
-    }
-
-    setExamsHistory(function (prev) {
-      var withoutDuplicate = prev.filter(function (item) {
-        return item.id !== entry.id
-      })
-      var next = [entry].concat(withoutDuplicate)
-      saveHistoryToStorage(next)
-      return next
-    })
-  }
-
   async function handleSubmit(e) {
     e.preventDefault()
     setError(null)
@@ -278,7 +292,7 @@ export default function useExamGeneration() {
       setGenerationStep(3)
       setExam(created)
       toast.success(MESSAGES.exam.generated(created.title, created.totalQuestions))
-      addToHistory(created, isAllChapters)
+      await reloadExamsHistory()
       return created
     } catch (err) {
       setError(err.message)
@@ -292,16 +306,10 @@ export default function useExamGeneration() {
   async function handleDeleteExam(examId) {
     try {
       await deleteExam(examId)
-      setExamsHistory(function (prev) {
-        var next = prev.filter(function (item) {
-          return item.id !== examId
-        })
-        saveHistoryToStorage(next)
-        return next
-      })
       setExam(function (current) {
         return current && current.id === examId ? null : current
       })
+      await reloadExamsHistory()
       toast.success(MESSAGES.exam.deleted)
       return true
     } catch (err) {
@@ -336,6 +344,7 @@ export default function useExamGeneration() {
     isLoadingMeta,
     isLoadingChapters,
     isLoadingChapter,
+    isLoadingHistory,
     isGenerating,
     generationStep,
     error,

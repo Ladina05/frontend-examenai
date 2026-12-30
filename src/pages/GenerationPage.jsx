@@ -126,7 +126,9 @@ export default function GenerationPage() {
         />
       )}
 
-      {generation.courses.length === 0 ? (
+      {generation.isLoadingHistory ? (
+        <LoadingBlock label="Chargement des examens…" />
+      ) : generation.courses.length === 0 ? (
         <EmptyState
           icon={UploadCloud}
           title="Commencez par déposer un cours"

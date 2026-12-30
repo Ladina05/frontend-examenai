@@ -1,5 +1,10 @@
 import apiClient from './client'
 
+export async function fetchExams() {
+  const { data } = await apiClient.get('/exams')
+  return data.data
+}
+
 export async function generateExam(payload) {
   const { data } = await apiClient.post('/exams/generate', payload)
   return data.data
