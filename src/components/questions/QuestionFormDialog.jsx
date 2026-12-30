@@ -122,7 +122,7 @@ export default function QuestionFormDialog({
 
   function validate() {
     if (!form.statement.trim()) return 'Le libellé de la question est obligatoire.'
-    if (!form.points || Number(form.points) < 1) return 'Le nombre de points doit être au moins 1.'
+    if (!form.points || Number(form.points) < 0.5) return 'Le nombre de points doit être au moins 0.5.'
 
     if (usesOptions) {
       var filledOptions = form.options.map(function (o) {
@@ -248,7 +248,9 @@ export default function QuestionFormDialog({
             <label className="field-label mb-1.5">Points</label>
             <input
               type="number"
-              min={1}
+              min={0.5}
+              max={20}
+              step={0.5}
               value={form.points}
               onChange={function (e) {
                 setForm(function (prev) {
